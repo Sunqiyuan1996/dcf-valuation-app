@@ -66,10 +66,25 @@ function emptySecExtract(ticker: string): SecExtract {
 
 /** Plain-English names for the manual-entry fields, used in the prompt text. */
 const HUMAN_FIELD: Record<string, string> = {
+  revenue: 'revenue',
+  ebit: 'operating income (EBIT)',
+  investedCapital: 'invested capital',
   netIncome: 'net income attributable to common shareholders',
   bookEquity: 'common book equity',
   sharePrice: 'share price',
+  marketCap: 'market capitalization',
   sharesOutstanding: 'shares outstanding',
+};
+
+const MANUAL_QUALITY_FIELD: Record<string, string> = {
+  revenue: 'Revenue',
+  ebit: 'EBIT (operating income)',
+  investedCapital: 'Invested capital',
+  netIncome: 'Net income',
+  bookEquity: 'Common book equity',
+  sharePrice: 'Share price',
+  marketCap: 'Market capitalization',
+  sharesOutstanding: 'Shares outstanding',
 };
 
 /**
@@ -104,6 +119,15 @@ export async function POST(req: NextRequest) {
   const ticker = body.ticker?.trim().toUpperCase().replace(/\.+$/, '');
   if (!ticker) {
     return NextResponse.json({ error: 'A ticker symbol is required.' }, { status: 400 });
+  }
+
+  for (const [field, value] of Object.entries(body.financialOverrides ?? {})) {
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      return NextResponse.json({ error: `${HUMAN_FIELD[field] ?? field} must be a finite number.` }, { status: 400 });
+    }
+    if (['revenue', 'investedCapital', 'bookEquity', 'sharePrice', 'marketCap', 'sharesOutstanding'].includes(field) && value <= 0) {
+      return NextResponse.json({ error: `${HUMAN_FIELD[field] ?? field} must be greater than zero.` }, { status: 400 });
+    }
   }
 
   const estimatedFields: string[] = [];
@@ -436,6 +460,7 @@ export async function POST(req: NextRequest) {
         needsManualInput: true,
         companyName: companyTitle,
         ticker,
+        currency,
         missingFields: missingCritical,
         partial: { ...secExtract, ...quote },
         message: isFinancial
@@ -680,12 +705,24 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  const dataQuality = appendDerivedRows(log, financials, assumptions, facts, result.wacc, betaEstimate, {
+  appendDerivedRows(log, financials, assumptions, facts, result.wacc, betaEstimate, {
     basis: sovereign.rate === null
       ? `${market.name} sovereign yield was unavailable; temporary US Treasury plus market-spread fallback (Ch. 13)`
       : `${market.name} 10-year government bond yield from FRED/OECD series ${sovereign.series}; same-currency rate used to discount the cash flows (Ch. 13)`,
     confidence: sovereign.rate === null ? 'estimated' : 'source',
   });
+
+  for (const [field, value] of Object.entries(body.financialOverrides ?? {})) {
+    const label = MANUAL_QUALITY_FIELD[field];
+    if (!label || typeof value !== 'number') continue;
+    log.set(
+      label,
+      field === 'sharesOutstanding' ? Math.round(value).toLocaleString('en-US') : fmtMoney(value, currency),
+      'Manually entered by the user; the app did not verify this figure against a filing.',
+      'estimated'
+    );
+  }
+  const dataQuality = log.all();
 
   return NextResponse.json({ financials, assumptions, result, reorganization, dataQuality, equityValuation });
 }

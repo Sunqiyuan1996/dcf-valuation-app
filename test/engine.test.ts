@@ -11,6 +11,7 @@ import { Cell } from '../lib/xlsx';
 import { CompanyFacts, XbrlFact, accountingFramework, edgarStatementFacts, extractFinancials, screenRecommendationHistory } from '../lib/secEdgar';
 import { Financials } from '../lib/types';
 import { latestBusinessDate } from '../lib/businessDate';
+import { appendDerivedRows, QualityLog } from '../lib/dataQuality';
 import { convertKnownPriceUnit, EXCHANGES, listingSymbolKey, numericSeriesValues } from '../lib/globalData';
 import { analyzeComparables } from '../lib/comps';
 import { buildHistoricalSeries, validateSnapshot } from '../lib/valuationHistory';
@@ -177,6 +178,17 @@ function base(): Financials {
     estimatedFields: [],
   };
 }
+
+check('inferred invested capital retains its estimated provenance', () => {
+  const financials = base();
+  const assumptions = defaultAssumptions(financials, { riskFreeRate: 0.04 });
+  const log = new QualityLog();
+  log.add('Invested capital', 'USD 1.00K', 'Inferred from NOPAT at an assumed 15% ROIC', 'estimated');
+  const rows = appendDerivedRows(log, financials, assumptions, null, 0.1);
+  const investedCapital = rows.find((row) => row.field === 'Invested capital');
+  assert.equal(investedCapital?.confidence, 'estimated');
+  assert.equal(investedCapital?.basis, 'Inferred from NOPAT at an assumed 15% ROIC');
+});
 
 console.log('cost of capital');
 check('WACC weights sum to one and sit between the two component costs', () => {

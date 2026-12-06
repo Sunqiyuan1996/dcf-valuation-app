@@ -45,6 +45,11 @@ export class QualityLog {
     else this.rows.push(row);
   }
 
+  /** Keep a source-specific explanation when the generic rows are appended. */
+  setIfAbsent(field: string, value: string, basis: string, confidence: Confidence): void {
+    if (!this.rows.some((row) => row.field === field)) this.add(field, value, basis, confidence);
+  }
+
   /** Rewrites only the value of an existing row, keeping its recorded basis. */
   setValue(field: string, value: string): void {
     const row = this.rows.find((r) => r.field === field);
@@ -81,7 +86,7 @@ export function appendDerivedRows(
 
   log.set('Revenue', fmtMoney(f.revenue, c), `${from}, latest fiscal year`, src);
   log.set('EBIT (operating income)', fmtMoney(f.ebit, c), `${from}, after the Part 3 adjustments below`, src);
-  log.set('Invested capital', fmtMoney(f.investedCapital, c), 'built from the balance sheet (Ch. 9); see the reorganization panel', src);
+  log.setIfAbsent('Invested capital', fmtMoney(f.investedCapital, c), 'built from the balance sheet (Ch. 9); see the reorganization panel', src);
   log.set('Total debt', fmtMoney(f.totalDebt, c), `${from}, short plus long term`, src);
   log.set('Debt equivalents', fmtMoney(f.debtEquivalents, c), 'operating leases and unfunded pensions (Ch. 19/20)', f.debtEquivalents > 0 ? 'derived' : 'source');
   log.set('Operating cash', fmtMoney(f.operatingCash, c), '2% of revenue, the cash needed to run the business (Ch. 14)', 'estimated');

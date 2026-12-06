@@ -42,6 +42,7 @@ interface ApiNeedsInput {
   needsManualInput: true;
   companyName: string;
   ticker: string;
+  currency: string;
   missingFields: string[];
   partial: Record<string, any>;
   message: string;
@@ -84,12 +85,26 @@ const CONFIDENCE_COLOR: Record<Confidence, string> = {
   default: C.neutral,
 };
 
+const MANUAL_FIELD_LABEL: Record<string, string> = {
+  revenue: 'Revenue',
+  ebit: 'Operating income (EBIT)',
+  investedCapital: 'Invested capital',
+  netIncome: 'Net income attributable to common shareholders',
+  bookEquity: 'Common book equity',
+  sharePrice: 'Share price',
+  marketCap: 'Market capitalization',
+  sharesOutstanding: 'Shares outstanding',
+};
+
+const POSITIVE_MANUAL_FIELDS = new Set(['revenue', 'investedCapital', 'bookEquity', 'sharePrice', 'marketCap', 'sharesOutstanding']);
+
 export default function Home() {
   const [ticker, setTicker] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setErrorMsg] = useState<string | null>(null);
   const [needsInput, setNeedsInput] = useState<ApiNeedsInput | null>(null);
   const [manualValues, setManualValues] = useState<Record<string, string>>({});
+  const [manualError, setManualError] = useState<string | null>(null);
   const [data, setData] = useState<ApiSuccess | null>(null);
   const [assumptionDraft, setAssumptionDraft] = useState<DcfAssumptions | null>(null);
   // Overrides behind the result on screen. Recalculate resends them, so figures
@@ -97,37 +112,45 @@ export default function Home() {
   // edited are pinned: everything else (terminal RONIC = WACC) is re-derived.
   const [activeOverrides, setActiveOverrides] = useState<{ financialOverrides?: any; assumptionOverrides?: any }>({});
   const [recommendations, setRecommendations] = useState<Recommendation[]>([]);
-  const [recommendationsLoading, setRecommendationsLoading] = useState(true);
+  const [recommendationsLoading, setRecommendationsLoading] = useState(false);
+  const [recommendationsRequested, setRecommendationsRequested] = useState(false);
   const [recommendationsAsOf, setRecommendationsAsOf] = useState<string | null>(null);
   const [recommendationSourceFailures, setRecommendationSourceFailures] = useState(0);
   const [recommendationUnavailable, setRecommendationUnavailable] = useState(false);
   const [recommendationBusinessDate, setRecommendationBusinessDate] = useState<string | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    fetch('/api/recommendations')
-      .then((res) => res.json())
-      .then((json) => {
-        if (!active) return;
-        setRecommendations(json.recommendations ?? []);
-        setRecommendationsAsOf(json.asOf ?? null);
-        setRecommendationSourceFailures(json.sourceFailures ?? 0);
-        setRecommendationUnavailable(Boolean(json.screenUnavailable));
-        setRecommendationBusinessDate(json.businessDate ?? null);
-      })
-      .catch(() => {})
-      .finally(() => active && setRecommendationsLoading(false));
-    return () => { active = false; };
-  }, []);
+  async function loadRecommendations() {
+    if (recommendationsLoading) return;
+    setRecommendationsRequested(true);
+    setRecommendationsLoading(true);
+    try {
+      const response = await fetch('/api/recommendations');
+      if (!response.ok) throw new Error(`Screen failed (${response.status})`);
+      const json = await response.json();
+      setRecommendations(json.recommendations ?? []);
+      setRecommendationsAsOf(json.asOf ?? null);
+      setRecommendationSourceFailures(json.sourceFailures ?? 0);
+      setRecommendationUnavailable(Boolean(json.screenUnavailable));
+      setRecommendationBusinessDate(json.businessDate ?? null);
+    } catch {
+      setRecommendationUnavailable(true);
+    } finally {
+      setRecommendationsLoading(false);
+    }
+  }
 
-  async function runValuation(overrides?: { financialOverrides?: any; assumptionOverrides?: any }) {
+  async function runValuation(overrides?: { financialOverrides?: any; assumptionOverrides?: any }, requestTicker = ticker) {
+    if (!overrides) {
+      setManualValues({});
+      setManualError(null);
+    }
     setLoading(true);
     setErrorMsg(null);
     try {
       const res = await fetch('/api/valuation', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ticker, ...overrides }),
+        body: JSON.stringify({ ticker: requestTicker, ...overrides }),
       });
       const json: ApiResponse = await res.json();
 
@@ -152,12 +175,19 @@ export default function Home() {
   }
 
   function submitManualValues() {
+    if (!needsInput) return;
     const overrides: Record<string, number> = {};
-    for (const [k, v] of Object.entries(manualValues)) {
-      const n = parseFloat(v);
-      if (!Number.isNaN(n)) overrides[k] = n;
+    for (const field of needsInput.missingFields) {
+      const raw = manualValues[field]?.trim() ?? '';
+      const value = Number(raw);
+      if (!raw || !Number.isFinite(value) || (POSITIVE_MANUAL_FIELDS.has(field) && value <= 0)) {
+        setManualError(`Enter a valid ${MANUAL_FIELD_LABEL[field] ?? field}${POSITIVE_MANUAL_FIELDS.has(field) ? ' greater than zero' : ''}.`);
+        return;
+      }
+      overrides[field] = value;
     }
-    runValuation({ financialOverrides: overrides });
+    setManualError(null);
+    runValuation({ financialOverrides: overrides }, needsInput.ticker);
   }
 
   function recalculate() {
@@ -168,7 +198,7 @@ export default function Home() {
     runValuation({
       financialOverrides: activeOverrides.financialOverrides,
       assumptionOverrides: { ...activeOverrides.assumptionOverrides, ...edited },
-    });
+    }, data.financials.ticker);
   }
 
   return (
@@ -196,7 +226,7 @@ export default function Home() {
               aria-label="Ticker symbol"
               value={ticker}
               onChange={(e) => setTicker(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && ticker && runValuation()}
+              onKeyDown={(e) => e.key === 'Enter' && ticker && !loading && runValuation()}
               placeholder="AAPL · NVO · NOVO-B.CO"
               className="w-full rounded-md border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:border-accent focus:outline-none"
             />
@@ -213,35 +243,44 @@ export default function Home() {
 
       <div className="mx-auto max-w-6xl px-6 pt-6">
         {error && (
-          <div className="mb-6 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>
+          <div role="alert" className="mb-6 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>
         )}
 
         {needsInput && (
           <div className="mb-6 rounded-lg border border-amber-200 bg-amber-50 p-5">
             <p className="mb-3 text-sm text-amber-800">{needsInput.message}</p>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-              {needsInput.missingFields.map((f) => (
-                <label key={f} className="text-xs text-slate-600">
-                  {f}
-                  <input
-                    type="number"
-                    className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-sm"
-                    onChange={(e) => setManualValues((prev) => ({ ...prev, [f]: e.target.value }))}
-                  />
-                </label>
-              ))}
-            </div>
-            <button onClick={submitManualValues} className="mt-4 rounded-md bg-ink px-4 py-2 text-sm font-medium text-white">
-              Continue with these values
-            </button>
+            <form onSubmit={(event) => { event.preventDefault(); submitManualValues(); }} noValidate>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {needsInput.missingFields.map((field) => (
+                  <label key={field} className="text-xs font-medium text-slate-700">
+                    {MANUAL_FIELD_LABEL[field] ?? field}
+                    <span className="mt-0.5 block font-normal text-slate-500">
+                      {field === 'sharesOutstanding' ? 'Full number of shares' : field === 'sharePrice' ? `${needsInput.currency} per share` : `${needsInput.currency}, full amount (not millions)`}
+                    </span>
+                    <input
+                      type="number"
+                      step="any"
+                      required
+                      value={manualValues[field] ?? ''}
+                      className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm tabular-nums"
+                      onChange={(event) => setManualValues((prev) => ({ ...prev, [field]: event.target.value }))}
+                    />
+                  </label>
+                ))}
+              </div>
+              {manualError && <p role="alert" className="mt-3 text-sm text-red-700">{manualError}</p>}
+              <button type="submit" disabled={loading} className="mt-4 rounded-md bg-ink px-4 py-2 text-sm font-medium text-white disabled:opacity-50">
+                {loading ? 'Valuing…' : 'Continue with these values'}
+              </button>
+            </form>
           </div>
         )}
 
         {!data && !needsInput && !error && (
           <>
             <MarketBrief />
-            <Recommendations items={recommendations} loading={recommendationsLoading} asOf={recommendationsAsOf} businessDate={recommendationBusinessDate} unavailable={recommendationUnavailable} sourceFailures={recommendationSourceFailures} onSelect={setTicker} />
             <EmptyState loading={loading} />
+            <Recommendations items={recommendations} requested={recommendationsRequested} loading={recommendationsLoading} asOf={recommendationsAsOf} businessDate={recommendationBusinessDate} unavailable={recommendationUnavailable} sourceFailures={recommendationSourceFailures} onLoad={loadRecommendations} onSelect={(selected) => { setTicker(selected); runValuation(undefined, selected); }} />
           </>
         )}
 
@@ -284,19 +323,24 @@ function MarketBrief() {
   );
 }
 
-function Recommendations({ items, loading, asOf, businessDate, unavailable, sourceFailures, onSelect }: { items: Recommendation[]; loading: boolean; asOf: string | null; businessDate: string | null; unavailable: boolean; sourceFailures: number; onSelect: (ticker: string) => void }) {
+function Recommendations({ items, requested, loading, asOf, businessDate, unavailable, sourceFailures, onLoad, onSelect }: { items: Recommendation[]; requested: boolean; loading: boolean; asOf: string | null; businessDate: string | null; unavailable: boolean; sourceFailures: number; onLoad: () => void; onSelect: (ticker: string) => void }) {
   return (
     <section className="mb-5 rounded-xl border border-slate-200 bg-white shadow-sm">
       <div className="flex flex-wrap items-end justify-between gap-3 border-b border-slate-100 px-5 py-4">
-        <div><div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-emerald-700">Daily opportunity screen</div><h2 className="mt-1 font-serif text-xl text-slate-900">Quality compounders below intrinsic value</h2></div>
-        <div className="text-right text-[11px] text-slate-400">{businessDate ? `Market data through ${businessDate}` : asOf ? `Screened ${new Date(asOf).toLocaleDateString()}` : 'Screening live data'}<br />Weekends retain Friday&apos;s screen</div>
+        <div><div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-emerald-700">Daily opportunity screen</div><h2 className="mt-1 font-serif text-xl text-slate-900">Explore the candidate screen</h2><p className="mt-1 text-xs text-slate-500">A curated U.S. watchlist, screened against valuation and quality rules.</p></div>
+        <div className="flex items-center gap-3">
+          {requested && <span className="text-right text-[11px] text-slate-500">{businessDate ? `Market data through ${businessDate}` : asOf ? `Screened ${new Date(asOf).toLocaleDateString()}` : 'Checking sources'}<br />Weekends retain Friday&apos;s screen</span>}
+          <button type="button" onClick={onLoad} disabled={loading} className="rounded-md border border-emerald-700 px-3 py-2 text-xs font-medium text-emerald-800 transition hover:bg-emerald-50 disabled:opacity-50">{loading ? 'Screening…' : requested ? 'Refresh screen' : 'Run screen'}</button>
+        </div>
       </div>
-      {loading ? (
+      {!requested ? (
+        <div className="px-5 py-7 text-sm text-slate-600">Open this screen when you want ideas. It evaluates 33 selected companies and can take a little time while source data is fetched.</div>
+      ) : loading ? (
         <div className="grid gap-3 p-5 sm:grid-cols-2 lg:grid-cols-3">{[1, 2, 3].map((x) => <div key={x} className="h-36 animate-pulse rounded-lg bg-slate-100" />)}</div>
       ) : items.length === 0 && unavailable ? (
-        <div className="px-5 py-8 text-center text-sm text-amber-700">The daily screen is temporarily unavailable because one or more market-data sources could not be reached. No recommendation conclusion was drawn.</div>
+        <div className="px-5 py-8 text-center text-sm text-amber-700">The screen could not complete. No recommendation conclusion was drawn.</div>
       ) : items.length === 0 ? (
-        <div className="px-5 py-8 text-center text-sm text-slate-500">No candidate clears every rule today. The screen does not loosen its 30% margin-of-safety threshold to fill the list.</div>
+        <div className="px-5 py-8 text-center text-sm text-slate-500">No checked candidate clears every rule today. The screen does not loosen its 30% margin-of-safety threshold to fill the list.</div>
       ) : (
         <div className="grid gap-3 p-5 sm:grid-cols-2 lg:grid-cols-3">
           {items.map((item) => (
@@ -308,6 +352,7 @@ function Recommendations({ items, loading, asOf, businessDate, unavailable, sour
           ))}
         </div>
       )}
+      {requested && !loading && sourceFailures > 0 && !unavailable && <p className="border-t border-amber-100 bg-amber-50 px-5 py-2 text-xs text-amber-800">{sourceFailures} of 33 candidates could not be checked; this list may be incomplete.</p>}
       <div className="border-t border-slate-100 px-5 py-3 text-[10px] leading-4 text-slate-400">Screen: revenue did not decline across at least two available stress windows (2008–09, 2014–15, 2019–20); no dividend-per-share cut in the latest five fiscal years; public 10+ years; model fair value exceeds price by more than 30%. Focused high-ROIC-sector candidate universe, not a complete global-market scan. Research only.</div>
     </section>
   );
@@ -318,9 +363,9 @@ function EmptyState({ loading }: { loading: boolean }) {
     <div className="rounded-xl border border-slate-200 bg-white p-10 text-center shadow-sm">
       <h2 className="text-lg font-semibold">{loading ? 'Pulling filings…' : 'Enter a ticker to value a company'}</h2>
       <p className="mx-auto mt-2 max-w-xl text-sm text-slate-500">
-        Every figure is fetched, reorganized into operating and nonoperating items, and discounted on the value-driver
-        framework from Koller, Goedhart &amp; Wessels&apos; <em>Valuation</em>. Nothing is typed in by hand, and every
-        input is shown with its source and how firm it is.
+        Available figures are fetched, reorganized into operating and nonoperating items, and discounted on the value-driver
+        framework from Koller, Goedhart &amp; Wessels&apos; <em>Valuation</em>. Any missing critical figure is requested clearly,
+        and every input is shown with its source and how firm it is.
       </p>
       <div className="mx-auto mt-6 grid max-w-2xl grid-cols-2 gap-3 text-left text-xs text-slate-500 sm:grid-cols-4">
         {[
@@ -407,6 +452,13 @@ function Results({
   }, [f.ticker]);
 
   const softRows = dataQuality.filter((row) => row.confidence === 'estimated' || row.confidence === 'default');
+  const reviewFields = eq
+    ? ['Terminal return on equity', 'Common book equity', 'Shares outstanding', 'Risk-free rate used', 'Beta']
+    : ['Invested capital', 'Risk-free rate used', 'Pre-tax cost of debt', 'Revenue growth, stage 1', 'Terminal RONIC'];
+  const reviewRows = reviewFields
+    .map((field) => softRows.find((row) => row.field === field))
+    .filter((row): row is DataQualityRow => row !== undefined)
+    .slice(0, 3);
   const cashRow = dataQuality.find((row) => row.field === 'Cash and equivalents');
 
   // What the market is pricing in: the cell in each WACC row that lands closest
@@ -738,6 +790,13 @@ function Results({
             </button>
           </div>
         </div>
+        {reviewRows.length > 0 && (
+          <div className="border-t border-amber-100 bg-amber-50/70 px-6 py-3 text-xs text-slate-700">
+            <span className="font-semibold text-amber-900">Key inputs to review:</span>{' '}
+            {reviewRows.map((row) => `${row.field} ${row.value}`).join(' · ')}.{' '}
+            <a href="#data-sources" className="font-medium text-accent underline-offset-2 hover:underline">Inspect sources and assumptions</a>
+          </div>
+        )}
       </section>
 
       <Panel
