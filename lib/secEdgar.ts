@@ -4,6 +4,7 @@
 
 import { factsFromEdgar, StatementFacts } from './statements';
 import { AccountingFramework } from './types';
+import { fetchJsonWithTimeout } from './http';
 
 const SEC_USER_AGENT = 'Valuation Analysis Tool contact@example.com';
 
@@ -38,12 +39,10 @@ type TickerMap = Record<string, { cik_str: number; ticker: string; title: string
 let tickerMapCache: TickerMap | null = null;
 
 async function fetchJson(url: string) {
-  const res = await fetch(url, {
+  return fetchJsonWithTimeout<unknown>(url, {
     headers: { 'User-Agent': SEC_USER_AGENT, Accept: 'application/json' },
     cache: 'no-store',
-  });
-  if (!res.ok) throw new Error(`SEC request failed (${res.status}) for ${url}`);
-  return res.json();
+  }, 20000);
 }
 
 export async function resolveTickerToCik(ticker: string): Promise<{ cik: string; title: string } | null> {
@@ -58,7 +57,7 @@ export async function resolveTickerToCik(ticker: string): Promise<{ cik: string;
 }
 
 export async function fetchCompanyFacts(cik: string): Promise<CompanyFacts> {
-  return fetchJson(`https://data.sec.gov/api/xbrl/companyfacts/CIK${cik}.json`);
+  return (await fetchJson(`https://data.sec.gov/api/xbrl/companyfacts/CIK${cik}.json`)) as CompanyFacts;
 }
 
 /** Picks the most recent annual (~350-380 day) duration value for a flow concept. */

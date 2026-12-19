@@ -6,6 +6,7 @@ import { buildValuationWorkbook, ValuationPayload, workbookFileName } from '@/li
 import { buildEquityWorkbook, equityWorkbookFileName } from '@/lib/equityWorkbook';
 import { EquityDcfResult } from '@/lib/equityDcf';
 import { writeXlsx } from '@/lib/xlsx';
+import { validateExportPayload } from '@/lib/requestValidation';
 
 export const runtime = 'nodejs';
 
@@ -17,9 +18,8 @@ export async function POST(req: Request): Promise<Response> {
     return Response.json({ error: 'Body must be JSON.' }, { status: 400 });
   }
 
-  if (!payload?.financials || !payload?.result || !payload?.assumptions) {
-    return Response.json({ error: 'Run a valuation before exporting.' }, { status: 400 });
-  }
+  const validationError = validateExportPayload(payload);
+  if (validationError) return Response.json({ error: validationError }, { status: 400 });
 
   payload.reorganization = payload.reorganization ?? {
     investedCapitalBuild: [],

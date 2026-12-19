@@ -15,6 +15,7 @@ import { appendDerivedRows, QualityLog } from '../lib/dataQuality';
 import { convertKnownPriceUnit, EXCHANGES, listingSymbolKey, numericSeriesValues } from '../lib/globalData';
 import { analyzeComparables } from '../lib/comps';
 import { buildHistoricalSeries, validateSnapshot } from '../lib/valuationHistory';
+import { validateExportPayload, validateValuationRequest } from '../lib/requestValidation';
 
 let failures = 0;
 function check(name: string, fn: () => void) {
@@ -27,6 +28,18 @@ function check(name: string, fn: () => void) {
   }
 }
 const close = (a: number, b: number, tol = 1e-6) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
+
+check('valuation requests reject unsupported override fields and unsafe assumptions', () => {
+  assert.match(String(validateValuationRequest({ ticker: 'AAPL', assumptionOverrides: { unknown: 1 } })), /unsupported field/);
+  assert.match(String(validateValuationRequest({ ticker: 'AAPL', assumptionOverrides: { explicitYears: 0 } })), /explicitYears/);
+  assert.match(String(validateValuationRequest({ ticker: 'AAPL', financialOverrides: { sharePrice: '10' } })), /sharePrice/);
+  assert.equal(validateValuationRequest({ ticker: 'AAPL', assumptionOverrides: { terminalGrowth: 0.03 } }), null);
+});
+
+check('export requests require a completed valuation payload', () => {
+  assert.equal(validateExportPayload({}), 'Run a valuation before exporting.');
+  assert.equal(validateExportPayload({ financials: {}, result: {}, assumptions: {} }), null);
+});
 
 check('StockAnalysis series accept bare and metadata-wrapped field shapes', () => {
   assert.deepEqual(numericSeriesValues([3, 2, 1]), [3, 2, 1]);

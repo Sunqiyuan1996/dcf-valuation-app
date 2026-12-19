@@ -1,5 +1,6 @@
 // Free, keyless macro data. Share prices and fundamentals now come from the
 // sources in lib/globalData.ts; this module only supplies the risk-free rate.
+import { fetchTextWithTimeout } from './http';
 
 /** 10-year US Treasury yield (DGS10, in percent) from FRED's free CSV endpoint. */
 export async function fetchRiskFreeRate(): Promise<number | null> {
@@ -30,9 +31,7 @@ export async function fetchGovernmentBondYield(suffix: string | null): Promise<G
   if (series === null) return { rate: null, series: null };
   const url = `https://fred.stlouisfed.org/graph/fredgraph.csv?id=${series}`;
   try {
-    const res = await fetch(url, { cache: 'no-store' });
-    if (!res.ok) return { rate: null, series };
-    const lines = (await res.text()).trim().split('\n');
+    const lines = (await fetchTextWithTimeout(url, { cache: 'no-store' })).trim().split('\n');
     // The last rows can be "." on market holidays -- walk back to the most
     // recent numeric value.
     for (let i = lines.length - 1; i > 0; i--) {

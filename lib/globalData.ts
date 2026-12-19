@@ -14,18 +14,17 @@
 // plus China A- and H-shares -- see EXCHANGES.
 
 import { SecExtract } from './secEdgar';
+import { fetchJsonWithTimeout } from './http';
 
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
 
 async function getJson(url: string): Promise<any | null> {
   try {
-    const res = await fetch(url, {
+    return await fetchJsonWithTimeout<any>(url, {
       headers: { 'User-Agent': UA, Accept: 'application/json' },
       cache: 'no-store',
     });
-    if (!res.ok) return null;
-    return await res.json();
   } catch {
     return null;
   }

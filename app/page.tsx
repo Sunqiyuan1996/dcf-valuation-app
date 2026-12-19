@@ -101,6 +101,7 @@ const POSITIVE_MANUAL_FIELDS = new Set(['revenue', 'investedCapital', 'bookEquit
 export default function Home() {
   const [ticker, setTicker] = useState('');
   const [loading, setLoading] = useState(false);
+  const [loadingMessage, setLoadingMessage] = useState('');
   const [error, setErrorMsg] = useState<string | null>(null);
   const [needsInput, setNeedsInput] = useState<ApiNeedsInput | null>(null);
   const [manualValues, setManualValues] = useState<Record<string, string>>({});
@@ -145,6 +146,7 @@ export default function Home() {
       setManualError(null);
     }
     setLoading(true);
+    setLoadingMessage('Fetching filings and market data…');
     setErrorMsg(null);
     try {
       const res = await fetch('/api/valuation', {
@@ -162,15 +164,17 @@ export default function Home() {
         setNeedsInput(json);
         setData(null);
       } else {
+        setLoadingMessage('Preparing valuation diagnostics…');
         setData(json);
         setAssumptionDraft(json.assumptions);
         setActiveOverrides(overrides ?? {});
         setNeedsInput(null);
       }
     } catch (e: any) {
-      setErrorMsg(`Request failed: ${e.message}`);
+      setErrorMsg(`Valuation could not be completed. ${e.message ?? 'Try again or use another supported ticker.'}`);
     } finally {
       setLoading(false);
+      setLoadingMessage('');
     }
   }
 
@@ -243,13 +247,17 @@ export default function Home() {
 
       <div className="mx-auto max-w-6xl px-6 pt-6">
         {error && (
-          <div role="alert" className="mb-6 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>
+          <div role="alert" className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+            <span>{error}</span>
+            <button type="button" onClick={() => runValuation(undefined, ticker)} disabled={loading || !ticker} className="rounded-md border border-red-300 bg-white px-3 py-1.5 text-xs font-medium text-red-800 hover:bg-red-100 disabled:opacity-50">Retry</button>
+          </div>
         )}
 
         {needsInput && (
           <div className="mb-6 rounded-lg border border-amber-200 bg-amber-50 p-5">
             <p className="mb-3 text-sm text-amber-800">{needsInput.message}</p>
             <form onSubmit={(event) => { event.preventDefault(); submitManualValues(); }} noValidate>
+              <p className="mb-3 text-xs text-amber-700">Enter only the figures shown below. Use full amounts in {needsInput.currency}. The app will mark these values as manual inputs in the result.</p>
               <div className="grid gap-3 sm:grid-cols-2">
                 {needsInput.missingFields.map((field) => (
                   <label key={field} className="text-xs font-medium text-slate-700">
@@ -262,6 +270,7 @@ export default function Home() {
                       step="any"
                       required
                       value={manualValues[field] ?? ''}
+                      inputMode="decimal"
                       className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm tabular-nums"
                       onChange={(event) => setManualValues((prev) => ({ ...prev, [field]: event.target.value }))}
                     />
@@ -279,7 +288,7 @@ export default function Home() {
         {!data && !needsInput && !error && (
           <>
             <MarketBrief />
-            <EmptyState loading={loading} />
+            <EmptyState loading={loading} loadingMessage={loadingMessage} />
             <Recommendations items={recommendations} requested={recommendationsRequested} loading={recommendationsLoading} asOf={recommendationsAsOf} businessDate={recommendationBusinessDate} unavailable={recommendationUnavailable} sourceFailures={recommendationSourceFailures} onLoad={loadRecommendations} onSelect={(selected) => { setTicker(selected); runValuation(undefined, selected); }} />
           </>
         )}
@@ -334,7 +343,7 @@ function Recommendations({ items, requested, loading, asOf, businessDate, unavai
         </div>
       </div>
       {!requested ? (
-        <div className="px-5 py-7 text-sm text-slate-600">Open this screen when you want ideas. It evaluates 33 selected companies and can take a little time while source data is fetched.</div>
+        <div className="px-5 py-7 text-sm text-slate-600">Open this screen when you want ideas. It evaluates a selected company universe and can take a little time while source data is fetched.</div>
       ) : loading ? (
         <div className="grid gap-3 p-5 sm:grid-cols-2 lg:grid-cols-3">{[1, 2, 3].map((x) => <div key={x} className="h-36 animate-pulse rounded-lg bg-slate-100" />)}</div>
       ) : items.length === 0 && unavailable ? (
@@ -352,16 +361,17 @@ function Recommendations({ items, requested, loading, asOf, businessDate, unavai
           ))}
         </div>
       )}
-      {requested && !loading && sourceFailures > 0 && !unavailable && <p className="border-t border-amber-100 bg-amber-50 px-5 py-2 text-xs text-amber-800">{sourceFailures} of 33 candidates could not be checked; this list may be incomplete.</p>}
+      {requested && !loading && sourceFailures > 0 && !unavailable && <p className="border-t border-amber-100 bg-amber-50 px-5 py-2 text-xs text-amber-800">{sourceFailures} candidates could not be checked; this list may be incomplete.</p>}
       <div className="border-t border-slate-100 px-5 py-3 text-[10px] leading-4 text-slate-400">Screen: revenue did not decline across at least two available stress windows (2008–09, 2014–15, 2019–20); no dividend-per-share cut in the latest five fiscal years; public 10+ years; model fair value exceeds price by more than 30%. Focused high-ROIC-sector candidate universe, not a complete global-market scan. Research only.</div>
     </section>
   );
 }
 
-function EmptyState({ loading }: { loading: boolean }) {
+function EmptyState({ loading, loadingMessage }: { loading: boolean; loadingMessage: string }) {
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-10 text-center shadow-sm">
+    <div aria-live="polite" className="rounded-xl border border-slate-200 bg-white p-10 text-center shadow-sm">
       <h2 className="text-lg font-semibold">{loading ? 'Pulling filings…' : 'Enter a ticker to value a company'}</h2>
+      {loading && <p className="mt-2 text-sm font-medium text-accent">{loadingMessage}</p>}
       <p className="mx-auto mt-2 max-w-xl text-sm text-slate-500">
         Available figures are fetched, reorganized into operating and nonoperating items, and discounted on the value-driver
         framework from Koller, Goedhart &amp; Wessels&apos; <em>Valuation</em>. Any missing critical figure is requested clearly,
@@ -460,6 +470,10 @@ function Results({
     .filter((row): row is DataQualityRow => row !== undefined)
     .slice(0, 3);
   const cashRow = dataQuality.find((row) => row.field === 'Cash and equivalents');
+  const sourceCount = dataQuality.filter((row) => row.confidence === 'source').length;
+  const derivedCount = dataQuality.filter((row) => row.confidence === 'derived').length;
+  const estimatedCount = dataQuality.filter((row) => row.confidence === 'estimated').length;
+  const defaultCount = dataQuality.filter((row) => row.confidence === 'default').length;
 
   // What the market is pricing in: the cell in each WACC row that lands closest
   // to the traded price, plus the interpolated crossing along the base row and
@@ -604,6 +618,11 @@ function Results({
     );
     if (tickers.length === 0) {
       setCompsError('Enter one or more peer tickers, separated by commas.');
+      setComps(null);
+      return;
+    }
+    if (tickers.length > 8) {
+      setCompsError('Enter no more than 8 peer tickers at a time.');
       setComps(null);
       return;
     }
@@ -765,6 +784,9 @@ function Results({
             <p className="mt-1.5 text-[11px] text-slate-500">
               {softRows.length} of {dataQuality.length} inputs are estimated or assumed rather than read from a filing.
             </p>
+            <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-slate-500" aria-label="Input confidence summary">
+              <span>{sourceCount} sourced</span><span>{derivedCount} calculated</span><span>{estimatedCount} estimated</span><span>{defaultCount} assumed</span>
+            </div>
           </div>
           <div className="flex items-center gap-3">
             {/* A bank exports the Part 5 equity workbook, not the enterprise one:
@@ -797,6 +819,9 @@ function Results({
             <a href="#data-sources" className="font-medium text-accent underline-offset-2 hover:underline">Inspect sources and assumptions</a>
           </div>
         )}
+        <div className="border-t border-slate-100 px-6 py-3 text-xs text-slate-500">
+          Base case: fair value is <span className="font-semibold text-slate-700">{fmtSignedPct(headline.gap)}</span> versus the observed price, using {eq ? 'equity cash flow' : 'enterprise DCF'} in {c}. Financial statement cutoff: <span className="font-medium text-slate-700">{f.fiscalYearEnd}</span>.
+        </div>
       </section>
 
       <Panel

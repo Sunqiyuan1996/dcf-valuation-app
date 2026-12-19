@@ -25,6 +25,7 @@ import { calculateWacc, defaultAssumptions, runDcf } from '@/lib/dcf';
 import { estimateBeta } from '@/lib/beta';
 import { equityDcf, EquityDcfResult } from '@/lib/equityDcf';
 import { DcfAssumptions, Financials, Reorganization } from '@/lib/types';
+import { validateValuationRequest } from '@/lib/requestValidation';
 
 export const dynamic = 'force-dynamic';
 
@@ -107,12 +108,16 @@ function exchangeMismatch(ticker: string, symbol: string, exchangeName: string, 
 }
 
 export async function POST(req: NextRequest) {
-  let body: RequestBody;
+  let rawBody: unknown;
   try {
-    body = await req.json();
+    rawBody = await req.json();
   } catch {
     return NextResponse.json({ error: 'Invalid JSON body.' }, { status: 400 });
   }
+
+  const validationError = validateValuationRequest(rawBody);
+  if (validationError) return NextResponse.json({ error: validationError }, { status: 400 });
+  const body = rawBody as RequestBody;
 
   // A trailing dot is a typing slip, not an exchange suffix ("601398.SS." for
   // "601398.SS"). Left in, it fails resolution and reads as an unsupported market.
